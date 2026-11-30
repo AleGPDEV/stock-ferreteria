@@ -422,3 +422,21 @@ body:not(.es-escritorio) .solo-escritorio { display: none !important; }
 
 /* Texto solo para lectores de pantalla */
 .visualmente-oculto { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; padding: 0; margin: -1px; border: 0; }
+
+/* ---------- Laptop conectada a la PC principal ---------- */
+body.conectada-pc .nav a[href="#caja"], body.conectada-pc .nav a[href="#panel"],
+body.conectada-pc .nav a[href="#reportes"], body.conectada-pc .nav a[href="#ajustes"] { display: none; }
+.conexion-pc { display: flex; align-items: center; gap: 10px; margin: 0 12px 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--ok-bg); color: var(--ok); font-size: 13px; line-height: 1.3; }
+.conexion-pc[hidden] { display: none; }
+.conexion-pc strong { display: block; font-size: 13px; }
+.conexion-pc-dir { opacity: .75; font-variant-numeric: tabular-nums; }
+.conexion-pc .punto { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ok, #2ea043); }
+.conexion-pc.sin-pc { background: var(--warn-bg); color: var(--warn); }
+.conexion-pc.sin-pc .punto { background: var(--warn); }
+.pasos-lap { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.lap-dirs { margin: 6px 0 0; padding-left: 18px; font-size: 18px; }
+.lap-codigo { margin: 6px 0 2px; font-size: 34px; font-weight: 700; letter-spacing: .12em; }
+.barra-plegada .conexion-pc { margin: 0 0 10px; padding: 10px; justify-content: center; }
+.barra-plegada .conexion-pc > span:not(.punto) { display: none; }
+.lap-dirs .mono { font-size: 22px; font-weight: 700; }

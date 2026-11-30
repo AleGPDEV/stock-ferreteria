@@ -41,6 +41,7 @@ function vistaActual() {
   const inicio = vistaInicio();
   if (!VISTAS.includes(h)) return inicio;
   if (VISTAS_ADMIN.includes(h) && !esAdmin()) return inicio;
+  if (VISTAS_SOLO_PC.includes(h) && conectadaAPC()) return inicio;
   return h;
 }
 

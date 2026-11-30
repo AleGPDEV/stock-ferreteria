@@ -12,6 +12,7 @@ const { Almacen } = require('./datos');
 const { fotosEnUso, planLimpiezaFotos, NOMBRE_FOTO, esNombreFoto, esImagenFoto, empaquetarFotos, fotosDeCopia } = require('./fotos');
 const { imprimirCrudo } = require('./etiquetadora');
 const { crearServidorCelular, datosVinculo, ipsLocales, nuevoToken, nuevoPcId } = require('./servidor-celular');
+const { crearConexionPC, vincularConPC } = require('./conexion-pc');
 const { crearRegistro, informeSoporte } = require('./registro');
 const { PATRON_RESPALDO, respaldosAConservar, diasDelMasViejo, comprobarRespaldo } = require('./respaldos');
 
@@ -25,6 +26,11 @@ app.setPath('userData', path.join(APPDATA, 'Stock Ferreteria'));
 
 // Registro de errores: %APPDATA%\Stock Ferreteria\registro.log (ver electron/registro.js)
 const registro = crearRegistro(app.getPath('userData'));
+// Laptop conectada a la PC principal (ver electron/conexion-pc.js): si está, los datos vienen de la PC y se guardan
+// allá; esta computadora no hace respaldos ni atiende al celular (eso lo hace la PC).
+const ARCHIVO_CONEXION = path.join(app.getPath('userData'), 'conexion-pc.json');
+const conexionPC = crearConexionPC(ARCHIVO_CONEXION);
+const conectada = () => conexionPC.activa;
 /** Anota un error en el registro y lo muestra en la consola (para cuando se prueba con npm start). */
 function anotarError(area, mensaje, e) {
   console.error(mensaje, e || '');
@@ -221,7 +227,7 @@ function limpiarFotos(textoDatos) {
 
 /** Hace el respaldo del día si todavía no existe (o siempre, si forzar) y lo copia a la carpeta extra. */
 async function hacerRespaldo(forzar = false) {
-  if (respaldando || !almacen || danada) return null;
+  if (respaldando || !almacen || danada || conectada()) return null;
   respaldando = true;
   try {
     const { respaldos } = rutas();
@@ -276,7 +282,7 @@ function infoRespaldos() {
 
 /** Respaldo al cerrar el programa (sincrónico, porque la app se está cerrando). */
 function respaldoAlCerrar() {
-  if (!almacen || danada || respaldando) return;
+  if (!almacen || danada || respaldando || conectada()) return;
   try {
     const { respaldos } = rutas();
     fs.mkdirSync(respaldos, { recursive: true });
@@ -296,7 +302,7 @@ function respaldoAlCerrar() {
 
 let respaldoProgramado = null;
 function programarRespaldo() {
-  if (respaldoProgramado) return;
+  if (respaldoProgramado || conectada()) return;
   respaldoProgramado = setTimeout(() => { respaldoProgramado = null; hacerRespaldo(); }, 3000);
 }
 
@@ -361,7 +367,43 @@ function chequearArchivo(momento) {
 }
 const infoArchivoDanado = (problemas) => ({ error: 'archivo', detalle: problemas.slice(0, 3).join(' · '), base: rutas().datos });
 
-ipcMain.on('almacen:leer', (e) => {
+/* Laptop conectada: los datos son los de la PC, con lo propio de esta computadora (impresoras) encima */
+async function leerDeLaPC() {
+  try {
+    const texto = await conexionPC.datos();
+    const datos = JSON.parse(texto);
+    const locales = (almacen && almacen.ajuste('localesConectada')) || {};
+    for (const [k, v] of Object.entries(locales)) { if (v == null) delete datos[k]; else datos[k] = v; }
+    setImmediate(() => traerFotosDeLaPC(texto));
+    return JSON.stringify(datos);
+  } catch (err) {
+    registro.aviso('conexion', 'No se pudieron traer los datos de la PC principal', err);
+    return { error: 'pc', detalle: String((err && err.message) || err) };
+  }
+}
+/** Las fotos que usan los productos y no están en esta computadora se traen de la PC (en segundo plano). */
+let trayendoFotos = false;
+async function traerFotosDeLaPC(texto) {
+  if (trayendoFotos) return;
+  trayendoFotos = true;
+  let traidas = 0;
+  try {
+    const { fotos } = rutas();
+    fs.mkdirSync(fotos, { recursive: true });
+    for (const n of fotosEnUso(texto)) {
+      if (fs.existsSync(path.join(fotos, n))) continue;
+      try {
+        const b = await conexionPC.foto(n);
+        if (b && b.length) { fs.writeFileSync(path.join(fotos, n), b); traidas++; }
+      } catch (e) { break; } // sin conexión: se prueba la próxima vez
+    }
+  } finally {
+    trayendoFotos = false;
+    if (traidas && ventana && !ventana.isDestroyed()) ventana.webContents.send('fotos:listas');
+  }
+}
+ipcMain.on('almacen:leer', async (e) => {
+  if (conectada()) { e.returnValue = await leerDeLaPC(); return; }
   try {
     const problemas = chequearArchivo('al abrir');
     if (problemas.length) { e.returnValue = infoArchivoDanado(problemas); return; }
@@ -392,7 +434,24 @@ ipcMain.on('almacen:reparar', (e) => {
     e.returnValue = { error: String(err.message || err) };
   }
 });
-ipcMain.on('almacen:cambios', (e, cambios) => {
+ipcMain.on('almacen:cambios', async (e, cambios) => {
+  if (conectada()) {
+    try {
+      // Lo propio de esta computadora (impresoras) se guarda acá; lo demás va a la PC
+      if (cambios && cambios.locales && Object.keys(cambios.locales).length) {
+        almacen.ponerAjuste('localesConectada', { ...(almacen.ajuste('localesConectada') || {}), ...cambios.locales });
+      }
+      const resto = { ...cambios, locales: {} };
+      const hay = ['productos', 'proveedores'].some((t) => resto[t] && (resto[t].upsert.length || resto[t].borrar.length))
+        || (resto.movimientos || []).length || Object.keys(resto.config || {}).length || Object.values(resto.agregar || {}).some((l) => l.length);
+      if (hay) await conexionPC.enviar(resto);
+      e.returnValue = null;
+    } catch (err) {
+      registro.aviso('conexion', 'No se pudo guardar en la PC principal', err);
+      e.returnValue = `No se pudo guardar en la PC principal: ${String((err && err.message) || err)}`;
+    }
+    return;
+  }
   try {
     if (danada) {
       // Con la base dañada solo se acepta reemplazar todo (restaurar una copia), y antes se aparta la base vieja
@@ -441,7 +500,7 @@ ipcMain.handle('registro:copiarInforme', (e) => {
 });
 ipcMain.on('almacen:info', (e) => {
   const r = rutas();
-  e.returnValue = { datos: r.datos, respaldos: r.respaldos, fotos: r.fotos, fotosUrl: pathToFileURL(r.fotos).href + '/', version: app.getVersion(), ...infoRespaldos() };
+  e.returnValue = { datos: r.datos, respaldos: r.respaldos, fotos: r.fotos, fotosUrl: pathToFileURL(r.fotos).href + '/', version: app.getVersion(), conectada: conectada() ? { url: conexionPC.url } : null, ...infoRespaldos() };
 });
 /** Guarda una foto ya achicada (WebP o JPEG) en la carpeta Fotos. Devuelve { nombre } o { error }. */
 function guardarFotoEnDisco(nombre, bytes) {
@@ -550,7 +609,14 @@ ipcMain.handle('fotos:traerDeCopia', async (e, ruta) => {
   }
 });
 // Guarda una foto ya achicada por la pantalla (WebP o JPEG). Devuelve el nombre del archivo o { error }.
-ipcMain.handle('fotos:guardar', async (e, nombre, bytes) => guardarFotoEnDisco(nombre, bytes));
+ipcMain.handle('fotos:guardar', async (e, nombre, bytes) => {
+  const g = guardarFotoEnDisco(nombre, bytes);
+  // Laptop conectada: la foto también va a la PC (ahí la ven la caja y el celular)
+  if (!g.error && conectada()) {
+    try { await conexionPC.subirFoto(nombre, bytes); } catch (err) { return { error: String((err && err.message) || err) }; }
+  }
+  return g;
+});
 ipcMain.handle('almacen:abrirRespaldos', async () => {
   const { respaldos } = rutas();
   fs.mkdirSync(respaldos, { recursive: true });
@@ -672,8 +738,21 @@ function infoCelular() {
     ultimoPedido: servidorCelular ? servidorCelular.ultimoPedido : null,
   };
 }
+/* Conectar una laptop: un código de 6 números que vale 10 minutos y para una sola laptop. Con él, la laptop recibe
+ * el código secreto (el mismo del celular). «Código nuevo» en Vincular celular desconecta también a las laptops. */
+let codigoLaptop = null;
+function vincularLaptop(codigo, equipo) {
+  const c = codigoLaptop;
+  if (!c || Date.now() > c.vence || codigo.length !== 6) return null;
+  const a = Buffer.from(codigo), b = Buffer.from(c.codigo);
+  if (a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) return null;
+  codigoLaptop = null;
+  registro.info('conexion', `Se conectó una laptop${equipo ? ` (${equipo})` : ''}`);
+  const clave = claveCelular();
+  return { token: clave.token, pcId: clave.pcId, urls: datosVinculo(clave).urls };
+}
 async function prenderCelular() {
-  if (!servidorCelular) servidorCelular = crearServidorCelular({ clave: claveCelular, preguntar: preguntarAlPrograma, version: app.getVersion(), guardarFoto: guardarFotoEnDisco, borrarFoto: borrarFotoSinUso, alError: (m, e) => anotarError('celular', m, e) });
+  if (!servidorCelular) servidorCelular = crearServidorCelular({ clave: claveCelular, preguntar: preguntarAlPrograma, version: app.getVersion(), guardarFoto: guardarFotoEnDisco, borrarFoto: borrarFotoSinUso, alError: (m, e) => anotarError('celular', m, e), vincularLaptop, leerFoto: leerFotoGuardada });
   errorCelular = await servidorCelular.iniciar();
   return infoCelular();
 }
@@ -695,6 +774,41 @@ ipcMain.handle('celular:desactivar', async (e) => {
   await apagarCelular();
   return infoCelular();
 });
+// En la PC: preparar la conexión de una laptop (prende el canal del celular si estaba apagado)
+ipcMain.handle('laptop:codigo', async (e) => {
+  if (!esVentana(e)) return null;
+  if (conectada()) return { error: 'Esta computadora está conectada a otra PC.' };
+  almacen.ponerAjuste('celular', { ...claveCelular(), activo: true });
+  const info = await prenderCelular();
+  if (info.error) return { error: info.error };
+  codigoLaptop = { codigo: String(require('crypto').randomInt(0, 1000000)).padStart(6, '0'), vence: Date.now() + 10 * 60000 };
+  return { codigo: codigoLaptop.codigo, vence: codigoLaptop.vence, ips: info.ips, puerto: info.puerto };
+});
+// En la laptop: conectarse (y abrir de nuevo el programa ya conectado) o desconectarse
+function reabrir() { setTimeout(() => { app.relaunch(); app.exit(0); }, 600); }
+ipcMain.handle('pc:vincular', async (e, direccion, codigo) => {
+  if (!esVentana(e)) return null;
+  try {
+    const conf = await vincularConPC(direccion, codigo);
+    fs.writeFileSync(ARCHIVO_CONEXION, JSON.stringify(conf));
+    registro.info('conexion', `Conectada a la PC principal ${conf.urls[0]}`);
+    reabrir();
+    return { ok: true };
+  } catch (err) {
+    return { error: String((err && err.message) || err) };
+  }
+});
+async function desconectarDeLaPC() {
+  try { fs.unlinkSync(ARCHIVO_CONEXION); } catch (err) { /* ya no estaba */ }
+  registro.info('conexion', 'Se desconectó de la PC principal');
+  reabrir();
+}
+ipcMain.handle('pc:desconectar', (e) => (esVentana(e) ? desconectarDeLaPC() : null));
+ipcMain.handle('pc:version', async (e) => {
+  if (!esVentana(e) || !conectada()) return { cambio: false };
+  try { return await conexionPC.revisar(); } catch (err) { return { error: String((err && err.message) || err) }; }
+});
+
 // Código nuevo: los celulares vinculados dejan de entrar hasta que escaneen el QR nuevo
 ipcMain.handle('celular:nuevoCodigo', (e) => {
   if (!esVentana(e)) return null;
@@ -849,7 +963,17 @@ if (!app.requestSingleInstanceLock()) {
           { label: 'Lector de facturas (PDF → Excel)', click: () => abrirHerramienta('lector') },
           { label: 'Cargador de productos (con el lector de códigos)', click: () => abrirHerramienta('cargador') },
           { type: 'separator' },
-          { label: 'Vincular celular (Etiquetador)…', click: () => { if (ventana && !ventana.isDestroyed()) ventana.webContents.send('celular:abrir'); } },
+          ...(conectada() ? [] : [{ label: 'Vincular celular (Etiquetador)…', click: () => { if (ventana && !ventana.isDestroyed()) ventana.webContents.send('celular:abrir'); } }]),
+          { type: 'separator' },
+          ...(conectada()
+            ? [{ label: 'Desconectar de la PC principal…', click: async () => {
+              const r = await dialog.showMessageBox(ventana, { type: 'question', buttons: ['Desconectar', 'Cancelar'], defaultId: 1, cancelId: 1, title: 'Stock Ferretería', message: '¿Desconectar esta computadora de la PC principal?', detail: 'Va a volver a usar los datos que tenía esta computadora antes de conectarla. Lo que se cambió estando conectada quedó guardado en la PC principal.' });
+              if (r.response === 0) desconectarDeLaPC();
+            } }]
+            : [
+              { label: 'Conectar una laptop…', click: () => { if (ventana && !ventana.isDestroyed()) ventana.webContents.send('laptop:abrir'); } },
+              { label: 'Conectar a la PC principal…', click: () => { if (ventana && !ventana.isDestroyed()) ventana.webContents.send('pc:abrirConectar'); } },
+            ]),
         ],
       },
       {
@@ -867,8 +991,8 @@ if (!app.requestSingleInstanceLock()) {
     // Fotos que falten en esta PC y estén en Respaldos\Fotos o en la carpeta extra (PC nueva)
     try { traerFotosQueFaltan(); } catch (e) { /* nada */ }
     crearVentana();
-    // Si el celular ya estaba vinculado, la PC lo vuelve a atender sola al abrir el programa
-    try { if (claveCelular().activo) prenderCelular(); } catch (e) { anotarError('celular', 'No se pudo prender la conexión del celular', e); }
+    // Si el celular ya estaba vinculado, la PC lo vuelve a atender sola al abrir el programa (una laptop conectada no)
+    try { if (!conectada() && claveCelular().activo) prenderCelular(); } catch (e) { anotarError('celular', 'No se pudo prender la conexión del celular', e); }
     // Respaldo del día unos segundos después de abrir, sin demorar el arranque
     setTimeout(() => hacerRespaldo(), 8000);
   });

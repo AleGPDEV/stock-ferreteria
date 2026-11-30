@@ -39,6 +39,10 @@
       <a href="#reportes" class="solo-admin" title="Reportes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg><span class="txt">Reportes</span></a>
       <a href="#ajustes" class="solo-admin" title="Configuración"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="txt">Configuración</span><span id="badge-ajustes" class="badge" hidden></span></a>
     </nav>
+    <div class="conexion-pc" id="conexion-pc" role="status" hidden>
+      <span class="punto" aria-hidden="true"></span>
+      <span><strong id="conexion-pc-estado">Conectada a la PC principal</strong><span class="conexion-pc-dir" id="conexion-pc-dir"></span></span>
+    </div>
     <div class="sesion">
       <span class="sesion-lbl">Usuario</span>
       <strong id="sesion-nombre"></strong>
@@ -1097,6 +1101,55 @@
   </div>
 </div>
 
+<!-- Laptop conectada: no se pudo traer los datos de la PC principal al abrir -->
+<div id="sin-pc" class="login bloqueo" hidden>
+  <div class="login-caja">
+    <svg class="login-logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.5 27.7 9.25v13.5L16 29.5 4.3 22.75V9.25Z" fill="var(--warn)"/><circle cx="16" cy="16" r="5.2" fill="var(--surface)"/></svg>
+    <h1>No se pudo conectar con la PC principal</h1>
+    <p class="bloq-texto">Esta computadora usa los datos de la PC principal (<span id="sinpc-direccion"></span>). Fijate que la PC esté prendida, con el programa abierto, y que las dos estén en el mismo WiFi del local.</p>
+    <div class="danado-acc">
+      <button class="btn verde btn-grande" type="button" id="sinpc-reintentar">Probar de nuevo</button>
+      <button class="btn" type="button" id="sinpc-desconectar">Desconectar y usar los datos de esta computadora</button>
+    </div>
+    <p class="muted" id="sinpc-detalle"></p>
+  </div>
+</div>
+
+<!-- En la PC: conectar una laptop -->
+<dialog id="dlg-laptop" class="dlg-chico" aria-labelledby="lap-titulo">
+  <header class="dlg-h"><h2 id="lap-titulo">Conectar una laptop</h2><p class="sub">La laptop va a usar los productos, el stock y los estantes de esta PC, por el WiFi del local. No vende: la caja queda solo acá.</p></header>
+  <div class="dlg-b">
+    <ol class="pasos-lap">
+      <li>En la laptop, instalá Stock Ferretería y abrilo.</li>
+      <li>Arriba: <strong>Herramientas → Conectar a la PC principal…</strong></li>
+      <li>Escribí la dirección de esta PC:
+        <ul class="lap-dirs" id="lap-direcciones"></ul>
+      </li>
+      <li>Y este código:
+        <p class="lap-codigo mono" id="lap-codigo" aria-live="polite">······</p>
+        <p class="muted" id="lap-vence"></p>
+      </li>
+    </ol>
+    <p class="muted">Esta PC tiene que quedar prendida y con el programa abierto mientras se usa la laptop.</p>
+  </div>
+  <p class="err dlg-err" id="lap-err" role="alert"></p>
+  <footer class="dlg-f"><button type="button" class="btn" id="lap-otro">Otro código</button><button type="button" class="btn primary" data-cerrar>Listo</button></footer>
+</dialog>
+
+<!-- En la laptop: conectarse a la PC principal -->
+<dialog id="dlg-conectar-pc" class="dlg-chico" aria-labelledby="cpc-titulo">
+  <form id="form-conectar-pc" novalidate>
+    <header class="dlg-h"><h2 id="cpc-titulo">Conectar a la PC principal</h2><p class="sub">En la PC principal: <strong>Herramientas → Conectar una laptop…</strong> Ahí aparecen la dirección y el código.</p></header>
+    <div class="dlg-b campos-col">
+      <label class="f" for="cpc-direccion">Dirección de la PC<input id="cpc-direccion" type="text" autocomplete="off" spellcheck="false" inputmode="decimal" placeholder="Ej.: 192.168.1.20"></label>
+      <label class="f" for="cpc-codigo">Código<input id="cpc-codigo" type="text" autocomplete="off" inputmode="numeric" maxlength="7" placeholder="6 números"></label>
+      <p class="muted">Mientras esté conectada, esta computadora usa los datos de la PC: sirve para consultar, editar productos y sacar etiquetas, no para vender. Los datos que tenga esta computadora no se borran: si la desconectás, vuelven.</p>
+    </div>
+    <p class="err dlg-err" id="cpc-err" role="alert"></p>
+    <footer class="dlg-f"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn verde btn-grande" type="submit" id="cpc-conectar">Conectar</button></footer>
+  </form>
+</dialog>
+
 <!-- Ingreso -->
 <div id="login" class="login">
   <div class="login-caja">
@@ -1158,6 +1211,7 @@
 <script src="js/logica/categorias.js"></script>
 <script src="js/logica/etiquetas.js"></script>
 <script src="js/logica/celular.js"></script>
+<script src="js/logica/conexion-pc.js"></script>
 <script src="js/logica/puente-cargador.js"></script>
 <script src="js/logica/datos-de-ejemplo.js"></script>
 <script src="js/pantallas/interfaz-general.js"></script>
@@ -1182,6 +1236,7 @@
 <script src="js/pantallas/categorias.js"></script>
 <script src="js/pantallas/etiquetadora.js"></script>
 <script src="js/pantallas/celular.js"></script>
+<script src="js/pantallas/conexion-pc.js"></script>
 <script src="js/arranque.js"></script>
 </body>
 </html>

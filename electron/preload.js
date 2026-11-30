@@ -39,5 +39,13 @@ contextBridge.exposeInMainWorld('almacen', {
   anotar: (nivel, area, mensaje, detalle) => ipcRenderer.send('registro:anotar', nivel, area, mensaje, detalle),
   copiarInforme: () => ipcRenderer.invoke('registro:copiarInforme'),
   reparar: () => ipcRenderer.sendSync('almacen:reparar'),
+  // Laptop conectada a la PC principal (ver js/pantallas/conexion-pc.js)
+  versionPC: () => ipcRenderer.invoke('pc:version'),
+  vincularPC: (direccion, codigo) => ipcRenderer.invoke('pc:vincular', String(direccion || ''), String(codigo || '')),
+  desconectarPC: () => ipcRenderer.invoke('pc:desconectar'),
+  codigoLaptop: () => ipcRenderer.invoke('laptop:codigo'),
+  alAbrirConectarPC: (fn) => { ipcRenderer.on('pc:abrirConectar', () => fn()); },
+  alAbrirConectarLaptop: (fn) => { ipcRenderer.on('laptop:abrir', () => fn()); },
+  alFotosListas: (fn) => { ipcRenderer.on('fotos:listas', () => fn()); },
   marcarDanada: () => ipcRenderer.sendSync('almacen:marcarDanada'),
 });

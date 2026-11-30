@@ -150,6 +150,16 @@ function calcularCambios(foto, d, completo = false) {
 
 let fotoGuardada = null;
 const guardaEnBase = () => escritorio() && typeof window.almacen.cambios === 'function';
+/* Cuántas veces se guardó algo: la laptop conectada lo pregunta para saber si hay cambios en la PC (ver conexion-pc.js). */
+let versionDatos = 1;
+/** Si esta computadora es una laptop conectada a la PC principal: { url } de la PC; si no, null. */
+let conexionPC;
+function conectadaAPC() {
+  if (conexionPC === undefined) {
+    try { conexionPC = (escritorio() && window.almacen.info().conectada) || null; } catch (e) { conexionPC = null; }
+  }
+  return conexionPC;
+}
 
 // Si los datos guardados existen pero no se pueden leer, no se toca nada: se muestra la pantalla de datos dañados.
 let datosDanados = null;
@@ -200,11 +210,22 @@ function guardar(opc = {}) {
   if (datosDanados && !opc.completo) return false;
   try {
     if (guardaEnBase()) {
-      const r = calcularCambios(fotoGuardada, db, !!opc.completo);
+      // En la laptop conectada «guardar todo» (Reintentar) manda lo que falte, no reemplaza la base de la PC
+      const r = calcularCambios(fotoGuardada, db, !!opc.completo && !conectadaAPC());
       if (r) {
-        const err = window.almacen.cambios(r.cambios);
-        if (err) throw new Error(err);
+        // Laptop conectada: a la PC va solo lo que cambió y cómo estaba antes (la PC lo junta con lo suyo)
+        let paraGuardar = r.cambios;
+        if (conectadaAPC()) {
+          paraGuardar = cambiosParaPC(r.cambios, fotoGuardada);
+          if (paraGuardar && paraGuardar.error) throw new Error(paraGuardar.error);
+          if (!hayParaPC(paraGuardar) && !Object.keys(paraGuardar.locales).length) paraGuardar = null;
+        }
+        if (paraGuardar) {
+          const err = window.almacen.cambios(paraGuardar);
+          if (err) throw new Error(err);
+        }
         fotoGuardada = r.confirmar();
+        versionDatos++;
       }
     } else {
       localStorage.setItem(CLAVE, JSON.stringify(db));

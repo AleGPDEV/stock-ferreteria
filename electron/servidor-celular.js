@@ -6,9 +6,13 @@
 // solo en la PC (el celular elige de la lista que le manda la PC). Son idempotentes (el celular
 // manda un id propio): si el WiFi se corta y reintenta, no se duplica nada.
 // Usa solo http y crypto de Node, sin dependencias.
+// Laptop conectada (ver electron/conexion-pc.js y js/logica/conexion-pc.js): se vincula con un código de 6 números
+// que muestra la PC (POST /api/escritorio/vincular, sin el código secreto, con límite de intentos) y después usa
+// /api/escritorio/… con el mismo código secreto que el celular: traer todo, mandar cambios, ver si hubo cambios, fotos.
 const http = require('http');
 const crypto = require('crypto');
 const os = require('os');
+const { esNombreFoto } = require('./fotos');
 
 const PUERTO = 8765;
 const MAX_TEXTO = 80;
@@ -16,6 +20,10 @@ const MAX_CUERPO = 32 * 1024;
 // Una foto: el celular la achica a ~900 px (unos 150 KB); en base64 ocupa un tercio más
 const MAX_FOTO = 3 * 1024 * 1024;
 const MAX_CUERPO_FOTO = Math.ceil(MAX_FOTO * 4 / 3) + 4096;
+// Cambios de la laptop (un guardado: unos pocos productos; una importación grande puede llegar a varios MB)
+const MAX_CUERPO_LAPTOP = 16 * 1024 * 1024;
+// Vincular una laptop: como mucho estos intentos cada 10 minutos (el código es de 6 números)
+const INTENTOS_VINCULAR = 8;
 
 /** Un código nuevo para vincular celulares (24 bytes al azar). Cambiarlo desvincula a todos. */
 const nuevoToken = () => crypto.randomBytes(24).toString('base64url');
@@ -50,8 +58,9 @@ function datosVinculo({ token, pcId }, ips = ipsLocales(), puerto = PUERTO) {
  * guardarFoto(nombre, bytes): guarda el JPEG en la carpeta Fotos y devuelve { nombre } o { error }.
  * borrarFoto(nombre): la borra si al final no se usó.
  */
-function crearServidorCelular({ clave, preguntar, version = '', puerto = PUERTO, host = '0.0.0.0', guardarFoto = null, borrarFoto = () => {}, alError = () => {} }) {
+function crearServidorCelular({ clave, preguntar, version = '', puerto = PUERTO, host = '0.0.0.0', guardarFoto = null, borrarFoto = () => {}, alError = () => {}, vincularLaptop = null, leerFoto = null }) {
   let servidor = null;
+  let intentosVincular = [];
   let ultimoPedido = null; // { fecha, ip } del último celular que pidió algo bien
   const texto = (v) => JSON.stringify(String(v == null ? '' : v).slice(0, MAX_TEXTO));
 
@@ -81,7 +90,7 @@ function crearServidorCelular({ clave, preguntar, version = '', puerto = PUERTO,
     if (r.error) return responder(res, r.sinPrograma || r.noListo ? 503 : 422, r);
     return responder(res, 200, r);
   };
-  const leerCuerpo = (req, max = MAX_CUERPO) => new Promise((ok, mal) => {
+  const leerCuerpo = (req, max = MAX_CUERPO, json = true) => new Promise((ok, mal) => {
     let largo = 0;
     const partes = [];
     // Si es demasiado grande se deja de juntar, pero se lee hasta el final para poder contestar
@@ -89,6 +98,7 @@ function crearServidorCelular({ clave, preguntar, version = '', puerto = PUERTO,
     req.on('end', () => {
       if (largo > max) { mal(new Error(max > MAX_CUERPO ? 'La foto es demasiado grande.' : 'El pedido es demasiado grande.')); return; }
       try {
+        if (!json) { ok(Buffer.concat(partes)); return; }
         const v = JSON.parse(Buffer.concat(partes).toString('utf8') || '{}');
         if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error();
         ok(v);
@@ -131,11 +141,59 @@ function crearServidorCelular({ clave, preguntar, version = '', puerto = PUERTO,
     return responder(res, 200, r);
   }
 
+  /* ---------- Laptop conectada ---------- */
+  async function vincular(req, res) {
+    if (!vincularLaptop) return responder(res, 404, { error: 'No existe.' });
+    const ahora = Date.now();
+    intentosVincular = intentosVincular.filter((t) => ahora - t < 10 * 60000);
+    if (intentosVincular.length >= INTENTOS_VINCULAR) return responder(res, 429, { error: 'Demasiados intentos con el código equivocado. Esperá unos minutos y generá otro código en la PC.' });
+    intentosVincular.push(ahora);
+    const x = await leerCuerpo(req);
+    const r = vincularLaptop(String(x.codigo || '').replace(/\D/g, '').slice(0, 6), String(x.equipo || '').slice(0, 60));
+    if (!r) return responder(res, 403, { error: 'El código no es correcto o ya venció. En la PC: Herramientas → Conectar una laptop… y usá el código que aparece ahí.' });
+    intentosVincular = [];
+    return responder(res, 200, r);
+  }
+  async function pedidoLaptop(req, res, pathname, searchParams) {
+    if (req.method === 'GET' && pathname === '/api/escritorio/version') return deLaPantalla(res, 'versionParaLaptop()');
+    if (req.method === 'GET' && pathname === '/api/escritorio/datos') return deLaPantalla(res, 'datosParaLaptop()');
+    if (req.method === 'POST' && pathname === '/api/escritorio/cambios') {
+      const texto = (await leerCuerpo(req, MAX_CUERPO_LAPTOP, false)).toString('utf8');
+      let c;
+      try { c = JSON.parse(texto); } catch (e) { return responder(res, 400, { error: 'El pedido no se entiende.' }); }
+      if (!c || typeof c !== 'object' || Array.isArray(c)) return responder(res, 400, { error: 'El pedido no se entiende.' });
+      // Va como texto JSON (un literal): nunca se arma código con lo que manda la laptop
+      return deLaPantalla(res, `cambiosDesdeLaptop(${JSON.stringify(c)})`);
+    }
+    if (req.method === 'GET' && pathname === '/api/escritorio/foto') {
+      const n = String(searchParams.get('n') || '');
+      const bytes = leerFoto && esNombreFoto(n) ? leerFoto(n) : null;
+      if (!bytes) return responder(res, 404, { error: 'No está esa foto.' });
+      res.writeHead(200, { 'Content-Type': /\.webp$/i.test(n) ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': bytes.length });
+      res.end(bytes);
+      return undefined;
+    }
+    if (req.method === 'POST' && pathname === '/api/escritorio/foto') {
+      if (!guardarFoto) return responder(res, 404, { error: 'Esta PC no guarda fotos.' });
+      const x = await leerCuerpo(req, MAX_CUERPO_FOTO);
+      const nombre = String(x.nombre || '');
+      if (!esNombreFoto(nombre)) return responder(res, 400, { error: 'Nombre de foto no válido.' });
+      const bytes = Buffer.from(String(x.imagen || ''), 'base64');
+      if (bytes.length < 100 || bytes.length > MAX_FOTO) return responder(res, 400, { error: 'La foto no es válida.' });
+      const g = await guardarFoto(nombre, bytes);
+      if (!g || g.error) return responder(res, 500, { error: `No se pudo guardar la foto en la PC${g && g.error ? `: ${g.error}` : '.'}` });
+      return responder(res, 200, { ok: true });
+    }
+    return responder(res, 404, { error: 'No existe.' });
+  }
+
   async function atender(req, res) {
     try {
       if (req.method === 'OPTIONS') return responder(res, 204, null);
+      if (req.method === 'POST' && req.url === '/api/escritorio/vincular') return vincular(req, res);
       if (!autorizado(req)) return responder(res, 401, { error: 'Este celular no está vinculado con la PC. Escaneá el código QR de nuevo.' });
       const { pathname, searchParams } = new URL(req.url, 'http://local');
+      if (pathname.startsWith('/api/escritorio/')) return pedidoLaptop(req, res, pathname, searchParams);
       if (req.method === 'POST' && pathname === '/api/fotos') return recibirFoto(req, res);
       if (req.method === 'POST') {
         const fn = { '/api/productos': 'productoDesdeCelular', '/api/conteos': 'conteoDesdeCelular', '/api/mover': 'moverDesdeCelular' }[pathname];
