@@ -11,6 +11,7 @@
   "js/logica/categorias.js",
   "js/logica/etiquetas.js",
   "js/logica/celular.js",
+  "js/logica/conexion-pc.js",
   "js/logica/puente-cargador.js",
   "js/logica/datos-de-ejemplo.js",
   "js/pantallas/interfaz-general.js",
@@ -35,5 +36,6 @@
   "js/pantallas/categorias.js",
   "js/pantallas/etiquetadora.js",
   "js/pantallas/celular.js",
+  "js/pantallas/conexion-pc.js",
   "js/arranque.js"
 ]

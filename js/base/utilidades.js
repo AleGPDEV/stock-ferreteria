@@ -58,7 +58,9 @@ function coincide(texto, busqueda) {
 let db;
 let sesion = null; // usuario que ingresó
 
-const vistaInicio = () => 'caja';
+const vistaInicio = () => (typeof conectadaAPC === 'function' && conectadaAPC() ? 'productos' : 'caja');
+/** En una laptop conectada a la PC principal no se vende ni se ven ventas ni configuración (son de la PC). */
+const VISTAS_SOLO_PC = ['caja', 'panel', 'reportes', 'ajustes'];
 
 /** Buscadores: llama a fn cuando se deja de escribir (ms sin teclas), en lugar de en cada tecla, así no se traba
  * con miles de productos. Borrar todo o tocar Enter (el lector de códigos termina con Enter) lo hace enseguida. */
