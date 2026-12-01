@@ -5,13 +5,17 @@
 
 /** Separa categoría y subcategoría en el filtro de la lista y en la ficha. */
 const SEP_SUBCAT = '\u001f';
+/** Valor del filtro «Sin categoría» (no puede ser el nombre de una categoría). */
+const FILTRO_SIN_CAT = '\u001esin';
 
 function renderProductos() {
   // Categorías con productos y, abajo de cada una, sus subcategorías con productos (valor «categoría␟subcategoría»)
   const cats = categoriasDe(db).filter((c) => c.productos);
   const selCat = $('#prod-cat');
   const actual = selCat.value;
-  selCat.innerHTML = '<option value="">Todas las categorías</option>' + cats.map((c) => `<option value="${esc(c.nombre)}">${esc(c.nombre)} (${c.productos})</option>`
+  const sinCat = db.productos.filter((p) => !claveCategoria(p.categoria)).length;
+  selCat.innerHTML = '<option value="">Todas las categorías</option>'
+    + (sinCat ? `<option value="${FILTRO_SIN_CAT}">Sin categoría (${sinCat})</option>` : '') + cats.map((c) => `<option value="${esc(c.nombre)}">${esc(c.nombre)} (${c.productos})</option>`
     + subcategoriasDe(db, c.nombre).filter((s) => s.productos).map((s) => `<option value="${esc(c.nombre + SEP_SUBCAT + s.nombre)}">\u00a0\u00a0\u00a0› ${esc(s.nombre)} (${s.productos})</option>`).join('')).join('');
   selCat.value = actual;
   if (selCat.value !== actual) selCat.value = '';
@@ -31,7 +35,7 @@ function renderProductos() {
   const estante = selEst.value;
   const filtrados = db.productos
     .filter((p) => !q || coincide(`${textoCodigos(p)} ${p.nombre} ${p.ubicacion} ${nombreProv(p.proveedorId)} ${p.categoria || ''} ${p.subcategoria || ''}`, q))
-    .filter((p) => !cat || (claveCategoria(p.categoria) === claveCategoria(cat) && (!subcat || claveCategoria(p.subcategoria) === claveCategoria(subcat))))
+    .filter((p) => !cat || (cat === FILTRO_SIN_CAT ? !claveCategoria(p.categoria) : claveCategoria(p.categoria) === claveCategoria(cat) && (!subcat || claveCategoria(p.subcategoria) === claveCategoria(subcat))))
     .filter((p) => enEstante(p, estante))
     .filter((p) => !est || (est === 'reponer' ? estado(p) !== 'ok' : est === 'sincosto' ? !(p.costo > 0) : est === 'sinprecio' ? !(p.precio > 0) : est === 'sinfoto' ? !tieneFoto(p) : est === 'bajocosto' ? precioBajoCosto(p) : est === 'revisar' ? !!p.revisar : est === 'preciobajo' ? precioMuyBajo(p) : estado(p) === est));
   const lista = ordenarProductos(filtrados, $('#prod-orden').value);
