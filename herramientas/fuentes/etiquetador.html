@@ -378,7 +378,7 @@ html.escaneando body > :not(#visor) { visibility: hidden !important; }
           <label class="f" for="c-cantidad"><span id="c-cant-lbl">Cantidad</span><input id="c-cantidad" type="text" inputmode="decimal" autocomplete="off" placeholder="1"></label>
           <label class="f" for="c-estante">Estante<select id="c-estante"></select><small>Los estantes se crean en la PC.</small></label>
           <label class="f" for="c-categoria">Categoría<select id="c-categoria"></select><small id="c-cat-ayuda"></small></label>
-          <label class="f" for="c-subcategoria">Subcategoría<select id="c-subcategoria"></select></label>
+          <label class="f" for="c-subcategoria">Subcategoría<select id="c-subcategoria"></select><small id="c-sub-ayuda"></small></label>
         </div>
         <details class="mas" id="mas">
           <summary>Moneda, unidad, proveedor y mínimo</summary>
@@ -388,7 +388,7 @@ html.escaneando body > :not(#visor) { visibility: hidden !important; }
               <select id="c-unidad"><option>unidad</option><option>kg</option><option>m</option><option>litro</option><option>caja</option><option>paquete</option><option>rollo</option><option>par</option></select>
             </label>
             <label class="f" for="c-minimo">Stock mínimo<input id="c-minimo" type="text" inputmode="decimal" autocomplete="off"></label>
-            <label class="f f-wide" for="c-proveedor">Proveedor<input id="c-proveedor" type="text" list="lista-prov" autocomplete="off"></label>
+            <label class="f f-wide" for="c-proveedor">Proveedor<select id="c-proveedor"></select></label>
           </div>
         </details>
         <p class="err" id="form-err" role="alert"></p>
@@ -464,8 +464,6 @@ html.escaneando body > :not(#visor) { visibility: hidden !important; }
   </div>
 </div>
 
-<datalist id="lista-cat"></datalist>
-<datalist id="lista-prov"></datalist>
 
 <!-- Imprimir una etiqueta -->
 <dialog id="dlg-imprimir">
@@ -610,11 +608,12 @@ function opcionesEstante(sel, extra = '') {
     + orden.map((c) => `<optgroup label="${esc(c)}">${grupos.get(c).map((e) => `<option value="${esc(e.codigo)}" ${e.codigo === elegido ? 'selected' : ''}>${esc(e.codigo)}${e.categoria ? ' · ' + esc(e.categoria) : ''}</option>`).join('')}</optgroup>`).join('');
 }
 /* Categoría y subcategoría: se eligen de la lista del programa (las crea el administrador en la PC, en «Categorías»).
- * Si la PC todavía no la mandó (versión vieja), se arma con las categorías de los estantes y lo ya cargado. */
+ * Todo viene de la PC: si el programa es viejo y no manda la lista, se usan las categorías de los estantes de la PC. */
 const claveCat = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+function categoriasInv() { try { return (inv.datos && inv.datos.categorias) || []; } catch (e) { return []; } }
 function categoriasLista() {
-  if (Array.isArray(datos.categoriasPC) && datos.categoriasPC.length) return datos.categoriasPC;
-  const n = [...new Set(estantes().map((e) => e.categoria).concat(datos.items.map((x) => x.categoria)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  if (Array.isArray(datos.categoriasPC)) return datos.categoriasPC;
+  const n = [...new Set(estantes().map((e) => e.categoria).concat(categoriasInv()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   return n.map((nombre) => ({ nombre, subcategorias: [] }));
 }
 function opcionesCategoria(cat, sub) {
@@ -634,7 +633,26 @@ function opcionesSubcategoria(sub) {
     + (sub && !esta ? `<option value="${esc(sub)}" selected>${esc(sub)}</option>` : '')
     + subs.map((x) => `<option value="${esc(x)}"${x === esta ? ' selected' : ''}>${esc(x)}</option>`).join('');
   $('#c-subcategoria').disabled = !cat || (!subs.length && !sub);
+  $('#c-sub-ayuda').textContent = pcSinCategorias ? 'Para elegir la subcategoría, actualizá el programa de la PC.' : '';
 }
+/** Proveedores: los del programa (los da de alta el administrador en la PC). */
+function opcionesProveedor(elegido) {
+  const lista = Array.isArray(datos.proveedoresPC) ? datos.proveedoresPC : [];
+  const esta = lista.find((n) => claveCat(n) === claveCat(elegido));
+  $('#c-proveedor').innerHTML = '<option value="">Sin proveedor</option>'
+    + (elegido && !esta ? `<option value="${esc(elegido)}" selected>${esc(elegido)}</option>` : '')
+    + lista.map((n) => `<option value="${esc(n)}"${n === esta ? ' selected' : ''}>${esc(n)}</option>`).join('');
+}
+/** Elige un valor en una lista; si no está (una unidad que no está entre las de siempre), lo agrega. */
+function elegirEn(sel, v) {
+  if (v && ![...$(sel).options].some((o) => o.value === v)) $(sel).insertAdjacentHTML('beforeend', `<option>${esc(v)}</option>`);
+  $(sel).value = v;
+}
+/* Lo que tenía la ficha al abrirse: al guardar se manda a la PC solo lo que se cambió */
+const valoresForm = () => ({ nombre: $('#c-nombre').value.trim(), precio: String(parseNum($('#c-precio').value)), moneda: $('#c-moneda').value,
+  unidad: $('#c-unidad').value, minimo: String(parseNum($('#c-minimo').value) || 0), proveedor: $('#c-proveedor').value,
+  categoria: `${$('#c-categoria').value}\u001f${$('#c-subcategoria').value}`, ubicacion: $('#c-estante').value });
+let formOrig = {};
 /** Al elegir estante: si el producto no tiene categoría, se propone la del estante (se puede cambiar). */
 function alElegirEstante() {
   const v = $('#c-estante').value;
@@ -864,15 +882,19 @@ async function revisarPC() {
   }
 }
 /** Los estantes del programa (con su categoría) reemplazan a la lista del celular. */
+let pcSinCategorias = false;
 async function traerEstantesPC() {
   try {
     const r = await pedirPC('/api/estantes');
     if (r.status === 200 && r.data && Array.isArray(r.data.estantes)) {
       reemplazarEstantes(r.data.estantes);
-      if (Array.isArray(r.data.categorias)) datos.categoriasPC = r.data.categorias.filter((c) => c && c.nombre).map((c) => ({ nombre: String(c.nombre), subcategorias: (Array.isArray(c.subcategorias) ? c.subcategorias : []).map(String) }));
+      // Las categorías con sus subcategorías: las manda el programa desde la versión 1.62
+      pcSinCategorias = !Array.isArray(r.data.categorias);
+      datos.proveedoresPC = Array.isArray(r.data.proveedores) ? r.data.proveedores.map(String) : null;
+      datos.categoriasPC = pcSinCategorias ? null : r.data.categorias.filter((c) => c && c.nombre).map((c) => ({ nombre: String(c.nombre), subcategorias: (Array.isArray(c.subcategorias) ? c.subcategorias : []).map(String) }));
       guardar();
       // Si la ficha está abierta, se actualiza la lista sin perder lo elegido
-      if (!$('#form').hidden) { const v = $('#c-estante').value; opcionesEstante(v, $('#form').dataset.ubicPC || ''); opcionesCategoria($('#c-categoria').value, $('#c-subcategoria').value); alElegirEstante(); }
+      if (!$('#form').hidden) { const v = $('#c-estante').value; opcionesEstante(v, $('#form').dataset.ubicPC || ''); opcionesCategoria($('#c-categoria').value, $('#c-subcategoria').value); opcionesProveedor($('#c-proveedor').value); alElegirEstante(); }
     }
   } catch (e) { /* se reintenta al reconectar */ }
 }
@@ -986,8 +1008,11 @@ function buscarProductos(texto) {
   if (q.length < 2) return [];
   const pal = q.split(/\s+/);
   const filtro = (p) => { const t = normal(`${p.nombre} ${p.codigo} ${(p.barras || []).join(' ')} ${p.categoria || ''} ${p.ubicacion || ''}`); return pal.every((w) => t.includes(w)); };
-  const deLista = datos.items.filter(filtro).map((x) => ({ ...x, deLista: true }));
-  const delPrograma = pcOk() && resultadosPC.q === q ? resultadosPC.lista.filter((p) => !datos.items.some((x) => x.codigo === p.codigo)).map((p) => ({ ...p, dePC: true })) : [];
+  // Lo que muestra la PC manda: un producto de la lista se muestra con los datos que tiene ahora el programa
+  const pcLista = pcOk() && resultadosPC.q === q ? resultadosPC.lista : [];
+  const dePC = (x) => pcLista.find((p) => x.codigo && p.codigo === x.codigo);
+  const deLista = datos.items.filter((x) => filtro(x) || dePC(x)).map((x) => { const p = dePC(x); return { ...x, ...(p ? { nombre: p.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion } : {}), deLista: true, id: x.id }; });
+  const delPrograma = pcLista.filter((p) => !datos.items.some((x) => x.codigo === p.codigo)).map((p) => ({ ...p, dePC: true }));
   return deLista.concat(delPrograma).slice(0, 8);
 }
 function pintarBusqueda() {
@@ -1241,27 +1266,57 @@ function abrirForm(x, id = null) {
   const catIni = x.categoria || (id || x.existente ? '' : r.categoria || '');
   const subIni = x.subcategoria || (id || x.existente || x.categoria ? '' : r.subcategoria || '');
   opcionesCategoria(catIni, subIni);
-  $('#form').dataset.catOrig = `${$('#c-categoria').value}\u001f${$('#c-subcategoria').value}`;
   alElegirEstante();
-  $('#c-unidad').value = x.unidad || (id ? 'unidad' : r.unidad || 'unidad');
-  $('#c-proveedor').value = x.proveedor || (id || x.existente ? '' : r.proveedor || '');
-  // Un producto que ya estaba en el programa: desde el celular solo se cuenta y se cambia de estante
-  // (el precio y el nombre los cambia el administrador en la PC)
+  elegirEn('#c-unidad', x.unidad || (id || x.existente ? 'unidad' : r.unidad || 'unidad'));
+  opcionesProveedor(x.proveedor || (id || x.existente ? '' : r.proveedor || ''));
+  // Todo se puede cambiar desde el celular, también de un producto que ya estaba en el programa
   const fijo = !!x.existente;
-  ['#c-nombre', '#c-precio'].forEach((s) => { $(s).readOnly = fijo; });
-  ['#c-moneda', '#c-unidad'].forEach((s) => { $(s).disabled = fijo; });
-  ['#c-minimo', '#c-proveedor'].forEach((s) => { $(s).readOnly = fijo; });
-  if (fijo) $('#mas').open = false;
-  $('#mas').hidden = fijo;
+  $('#mas').open = false;
+  formOrig = valoresForm();
   $('#c-cant-lbl').textContent = fijo ? '¿Cuántos hay?' : 'Cantidad';
   $('#c-cantidad').placeholder = fijo ? 'Vacío: no cambia' : '1';
   $('#form-err').textContent = '';
   $('#form').hidden = false;
+  if (x.codigo && (id || x.existente)) alDiaConPC(x.codigo, id);
   $('#form').scrollIntoView({ block: 'start', behavior: 'smooth' });
   setTimeout(() => ($('#c-nombre').value ? $('#c-cantidad') : $('#c-nombre')).focus(), 250);
 }
 let formBarras = [];
 let formBarraNueva = '';
+/** Al abrir un producto que ya está en el programa, se trae como está ahora en la PC (lo guardado en el celular puede ser viejo).
+ *  Se actualiza lo que se muestra, sin pisar lo que se haya cambiado en la ficha mientras tanto. */
+async function alDiaConPC(codigo, id) {
+  const antes = valoresForm();
+  const p = await productoDePC(codigo);
+  if (!p) return;
+  const x = id ? datos.items.find((i) => i.id === id) : null;
+  if (x) {
+    Object.assign(x, { nombre: p.nombre, precio: p.precio, moneda: p.moneda, unidad: p.unidad || 'unidad', minimo: p.minimo, proveedor: p.proveedor || '', categoria: p.categoria || '', subcategoria: p.subcategoria || '', ubicacion: p.ubicacion || '' });
+    guardar(); pintar();
+  }
+  if ($('#form').hidden || $('#form').dataset.codigo !== (x ? x.codigo : codigo) || editando !== id) return;
+  // Lo que no se tocó mientras se preguntaba a la PC pasa a ser lo de la PC
+  const ahora = valoresForm();
+  const igual = (k) => ahora[k] === antes[k];
+  if (igual('nombre')) $('#c-nombre').value = p.nombre || '';
+  if (igual('precio') && igual('moneda')) {
+    $('#c-precio').value = p.precio === '' || p.precio == null ? '' : String(p.precio).replace('.', ',');
+    $('#c-moneda').value = p.moneda === 'USD' ? 'USD' : 'UYU';
+    rotulosMoneda();
+  }
+  if (igual('unidad')) elegirEn('#c-unidad', p.unidad || 'unidad');
+  if (igual('minimo')) $('#c-minimo').value = !p.minimo ? '' : String(p.minimo).replace('.', ',');
+  if (igual('proveedor')) opcionesProveedor(p.proveedor || '');
+  if (igual('categoria')) opcionesCategoria(p.categoria || '', p.subcategoria || '');
+  if (igual('ubicacion') && (p.ubicacion || '') !== antes.ubicacion) {
+    $('#form').dataset.ubicPC = p.ubicacion || '';
+    opcionesEstante(p.ubicacion || '', p.ubicacion || '');
+  }
+  alElegirEstante();
+  // Lo de la PC es el punto de partida: lo que se cambió en la ficha sigue contando como cambiado
+  const nuevo = valoresForm();
+  Object.keys(nuevo).forEach((k) => { if (ahora[k] === antes[k]) formOrig[k] = nuevo[k]; });
+}
 function rotulosMoneda() {
   const usd = $('#c-moneda').value === 'USD';
   $('#c-precio-lbl').textContent = usd ? 'Precio (U$S)' : 'Precio ($)';
@@ -1296,8 +1351,9 @@ async function enviarAhora(x) {
   const base = { equipo: aj().equipo, codigo: x.codigo, hace };
   const cuerpo = x.existente
     ? { ...base, conteoId: x.id, productoId: x.productoId, contado: x.cantidad === '' ? null : x.cantidad, ubicacion: x.ubicacion, barra: x.barraNueva || undefined,
-      ...(x.catCambiada ? { categoria: x.categoria || '', subcategoria: x.subcategoria || '' } : {}) }
-    : { ...base, idCelular: x.id, barras: x.barras || [], nombre: x.nombre, precio: x.precio, moneda: x.moneda, unidad: x.unidad, proveedor: x.proveedor, minimo: x.minimo, categoria: x.categoria, subcategoria: x.subcategoria || '', ubicacion: x.ubicacion, cantidad: x.cantidad };
+      editados: x.editados || [], nombre: x.nombre, precio: x.precio, moneda: x.moneda, unidad: x.unidad, minimo: x.minimo, proveedor: x.proveedor,
+      ...((x.editados || []).includes('categoria') ? { categoria: x.categoria || '', subcategoria: x.subcategoria || '' } : {}) }
+    : { ...base, idCelular: x.id, barras: x.barras || [], nombre: x.nombre, precio: x.precio, moneda: x.moneda, unidad: x.unidad, proveedor: x.proveedor, minimo: x.minimo, categoria: x.categoria, subcategoria: x.subcategoria || '', ubicacion: x.ubicacion, cantidad: x.cantidad, editados: x.editados || [] };
   let r;
   try { r = await pedirPC(x.existente ? '/api/conteos' : '/api/productos', undefined, 8000, cuerpo); }
   catch (e) { sinPC(); return { error: 'No se pudo llegar a la PC. Probá de nuevo: si ya había llegado, no se duplica.' }; }
@@ -1487,16 +1543,18 @@ async function guardarForm() {
   const cantidad = cantidadTxt === '' ? (existente ? '' : 1) : parseNum(cantidadTxt);
   if (!nombre) { $('#c-nombre').focus(); return err('Escribí el nombre del producto.'); }
   if (cantidad == null || (cantidad !== '' && (cantidad < 0 || cantidad > 99999))) { $('#c-cantidad').focus(); return err('Revisá la cantidad.'); }
-  if (!existente && !(precio > 0)) { $('#c-precio').focus(); return err('Poné el precio (en el programa se puede corregir después).'); }
+  if (!(precio > 0)) { $('#c-precio').focus(); return err('Poné el precio de venta.'); }
+  const vf = valoresForm();
+  const editados = Object.keys(vf).filter((k) => vf[k] !== formOrig[k]);
   if (codigo && datos.items.some((x) => x.id !== editando && x.codigo && x.codigo.toUpperCase() === codigo)) return err('Ese producto ya está en la lista: buscalo y tocá Editar.');
   const anterior = editando ? datos.items.find((i) => i.id === editando) : null;
   const cambioCantidad = !anterior || String(anterior.cantidad) !== String(cantidad);
   const item = {
     id: anterior ? anterior.id : uid(), codigo, nombre, precio, cantidad, moneda: $('#c-moneda').value === 'USD' ? 'USD' : 'UYU', minimo: parseNum($('#c-minimo').value),
     categoria: $('#c-categoria').value, subcategoria: $('#c-categoria').value ? $('#c-subcategoria').value : '',
-    // De un producto del programa, la categoría se manda solo si se cambió acá
-    catCambiada: (anterior && anterior.catCambiada) || `${$('#c-categoria').value}\u001f${$('#c-subcategoria').value}` !== $('#form').dataset.catOrig,
-    ubicacion: $('#c-estante').value, unidad: $('#c-unidad').value, proveedor: $('#c-proveedor').value.trim(),
+    // De un producto que ya está en la PC se manda solo lo que se cambió acá (para no pisar lo que cambiaron allá)
+    editados,
+    ubicacion: $('#c-estante').value, unidad: $('#c-unidad').value, proveedor: $('#c-proveedor').value,
     existente, propio: $('#form').dataset.propio === '1', barras: formBarras.filter((b) => b && b !== codigo), barraNueva: formBarraNueva || (anterior && anterior.barraNueva) || '',
     productoId: anterior && anterior.productoId, etiquetas: anterior ? anterior.etiquetas || 0 : 0,
     // Cuándo se contó: si se corrige la cantidad es el mismo conteo; si se cuenta por primera vez, es ahora
@@ -1516,7 +1574,7 @@ async function guardarForm() {
   }
   // Lo que quedó en la PC
   const p = r.data.producto || {};
-  Object.assign(item, { codigo: p.codigo || item.codigo, barras: Array.isArray(p.barras) ? p.barras : item.barras, barraNueva: '', nombre: p.nombre || item.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion, categoria: p.categoria, subcategoria: p.subcategoria || '', stock: p.stock, productoId: r.data.productoId, cambio: Date.now(), revisado: !!r.data.revisado });
+  Object.assign(item, { codigo: p.codigo || item.codigo, barras: Array.isArray(p.barras) ? p.barras : item.barras, barraNueva: '', nombre: p.nombre || item.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion, categoria: p.categoria, subcategoria: p.subcategoria || '', unidad: p.unidad || item.unidad, minimo: p.minimo, proveedor: p.proveedor || '', stock: p.stock, productoId: r.data.productoId, cambio: Date.now(), revisado: !!r.data.revisado, editados: [] });
   let x;
   if (anterior) { x = Object.assign(anterior, item); } else { x = item; datos.items.push(x); }
   x.foto = !!p.foto || !!(anterior && anterior.foto);
@@ -1534,8 +1592,7 @@ async function guardarForm() {
     const ef = await subirFoto(x, foto);
     estado(ef ? `<strong>${esc(x.nombre)}</strong> se guardó, pero la foto no: ${esc(ef)}` : `<strong>${esc(x.nombre)}</strong> y su foto quedaron guardados en la PC.`, ef ? 'warn' : 'ok');
   }
-  if (r.data.revisado && !existente && anterior) toast('En la PC ya lo revisaron: solo se guardó la cantidad.');
-  else if (existente && cambioCantidad && cantidad !== '') estado(`<strong>${esc(x.nombre)}</strong>: ${numero.format(cantidad)} contados · stock en la PC: <strong>${numero.format(p.stock)}</strong>`, 'ok');
+  if (existente && cambioCantidad && cantidad !== '') estado(`<strong>${esc(x.nombre)}</strong>: ${numero.format(cantidad)} contados · stock en la PC: <strong>${numero.format(p.stock)}</strong>`, 'ok');
   return x;
 }
 
@@ -1748,7 +1805,7 @@ function abrirDesdeInv(p) {
   if (x) abrirForm({ ...x, nombre: p.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion, categoria: p.categoria, subcategoria: p.subcategoria || '', barras: p.barras || x.barras, foto: p.foto || x.foto }, x.id);
   else abrirForm({ ...p, cantidad: '', existente: true });
   volverAInv = true;
-  estado(`<strong>${esc(p.nombre)}</strong>: sacale la foto, cambiale el estante o contalo. Al guardar volvés a «Productos».`, 'info');
+  estado(`<strong>${esc(p.nombre)}</strong>: cambiale lo que necesites (nombre, precio, categoría, estante…), sacale la foto o contalo. Al guardar volvés a «Productos».`, 'info');
 }
 /** Después de guardar o cancelar una ficha abierta desde «Productos», se vuelve ahí. */
 function volverAlInventario(x) {
@@ -1757,7 +1814,7 @@ function volverAlInventario(x) {
   const p = x && inv.datos && inv.datos.productos.find((q) => q.codigo === x.codigo);
   if (p) {
     if (x.foto && !p.foto) inv.fotoNueva.add(p.codigo);
-    Object.assign(p, { foto: !!(x.foto || p.foto), ubicacion: x.ubicacion != null ? x.ubicacion : p.ubicacion, categoria: x.categoria != null ? x.categoria : p.categoria, subcategoria: x.subcategoria != null ? x.subcategoria : p.subcategoria, stock: x.stock != null ? x.stock : p.stock });
+    Object.assign(p, { nombre: x.nombre || p.nombre, precio: x.precio != null ? x.precio : p.precio, moneda: x.moneda || p.moneda, foto: !!(x.foto || p.foto), ubicacion: x.ubicacion != null ? x.ubicacion : p.ubicacion, categoria: x.categoria != null ? x.categoria : p.categoria, subcategoria: x.subcategoria != null ? x.subcategoria : p.subcategoria, stock: x.stock != null ? x.stock : p.stock });
   }
   const aviso = $('#estado').classList.contains('warn') ? $('#estado').innerHTML : '';
   abrirInv();
@@ -1802,10 +1859,6 @@ function pintar() {
       <div class="acc"><button class="btn sm tono" type="button" data-etq="${x.id}">Etiqueta</button><button class="btn sm ghost" type="button" data-foto="${x.id}">${x.foto ? 'Otra foto' : 'Foto'}</button><button class="btn sm ghost" type="button" data-editar="${x.id}">Editar</button><button class="btn sm danger" type="button" data-borrar="${x.id}">Quitar</button></div>
     </li>`).join('')
     : `<li class="vacio">${items.length ? 'Nada coincide con la búsqueda.' : 'Todavía no cargaste nada.'}</li>`;
-  const cats = [...new Set(items.map((x) => x.categoria).concat(estantes().map((e) => e.categoria)).filter(Boolean))].sort();
-  $('#lista-cat').innerHTML = cats.map((c) => `<option value="${esc(c)}">`).join('');
-  const provs = [...new Set(items.map((x) => x.proveedor).filter(Boolean))].sort();
-  $('#lista-prov').innerHTML = provs.map((c) => `<option value="${esc(c)}">`).join('');
   $('#sub-equipo').textContent = aj().equipo ? `Grupo Muros · celular ${aj().equipo}` : 'Grupo Muros · poné el nombre del celular en Ajustes';
 }
 

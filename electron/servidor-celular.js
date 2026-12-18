@@ -107,12 +107,13 @@ function crearServidorCelular({ clave, preguntar, version = '', puerto = PUERTO,
     req.on('error', mal);
   });
   // Solo estos campos pasan a la pantalla, y como texto JSON (nunca se arma código con lo que manda el celular)
-  const CAMPOS = ['idCelular', 'conteoId', 'equipo', 'productoId', 'codigo', 'barras', 'barra', 'nombre', 'precio', 'moneda', 'unidad', 'proveedor', 'minimo', 'categoria', 'subcategoria', 'ubicacion', 'estante', 'cantidad', 'contado', 'hace'];
+  const CAMPOS = ['idCelular', 'conteoId', 'equipo', 'productoId', 'codigo', 'barras', 'barra', 'nombre', 'precio', 'moneda', 'unidad', 'proveedor', 'minimo', 'categoria', 'subcategoria', 'ubicacion', 'estante', 'cantidad', 'contado', 'hace', 'editados'];
   const limpio = (x) => {
     const o = {};
     for (const k of CAMPOS) {
       if (x[k] == null) continue;
       if (k === 'barras') o[k] = (Array.isArray(x[k]) ? x[k] : []).slice(0, 20).map((b) => String(b).slice(0, MAX_TEXTO));
+      else if (k === 'editados') o[k] = (Array.isArray(x[k]) ? x[k] : []).slice(0, 20).map((b) => String(b).slice(0, 20));
       else o[k] = typeof x[k] === 'number' ? x[k] : String(x[k]).slice(0, 120);
     }
     return o;
