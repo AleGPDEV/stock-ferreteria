@@ -431,3 +431,37 @@ test('celular: categorías y subcategorías del programa, al cargar y al corregi
   app.conteoDesdeCelularEn(d, { conteoId: 'k4', equipo: 'C1', productoId: p.id, contado: null, categoria: '', subcategoria: '' });
   assert.deepEqual([p.categoria, p.subcategoria], ['', undefined]);
 });
+
+test('celular: modificar todo de un producto que ya está en el programa (solo lo que se cambió)', () => {
+  const d = base();
+  d.proveedores = [{ id: 'pv1', nombre: 'Ferrosur' }];
+  const p = d.productos[0];
+  const antes = { nombre: p.nombre, unidad: p.unidad, minimo: p.minimo };
+  assert.deepEqual(app.estantesCelular(d).proveedores, ['Ferrosur']);
+  // Datos viejos en el celular pero sin «editados»: no se pisa nada
+  app.conteoDesdeCelularEn(d, { conteoId: 'e1', equipo: 'C1', productoId: p.id, contado: null, nombre: 'Viejo', precio: 1, unidad: 'kg', editados: [] });
+  assert.deepEqual({ nombre: p.nombre, unidad: p.unidad, minimo: p.minimo }, antes);
+  // Lo cambiado se guarda; el precio queda en el historial
+  const hist = (d.historialPrecios || []).length;
+  const r = app.conteoDesdeCelularEn(d, { conteoId: 'e2', equipo: 'C1', productoId: p.id, contado: null, nombre: '  Nombre   nuevo ', precio: 456.5, moneda: 'UYU', unidad: 'caja', minimo: 3, proveedor: 'ferrosur', editados: ['nombre', 'precio', 'unidad', 'minimo', 'proveedor'] });
+  assert.ok(r.producto, r.error);
+  assert.deepEqual([p.nombre, p.precio, p.unidad, p.minimo, p.proveedorId], ['Nombre nuevo', 456.5, 'caja', 3, 'pv1']);
+  assert.equal((d.historialPrecios || []).length, hist + 1);
+  assert.equal(r.producto.proveedor, 'Ferrosur');
+  // Errores: no cambia nada
+  assert.match(app.conteoDesdeCelularEn(d, { conteoId: 'e3', equipo: 'C1', productoId: p.id, contado: null, precio: 0, nombre: 'X', editados: ['precio', 'nombre'] }).error, /precio/);
+  assert.equal(p.nombre, 'Nombre nuevo');
+  assert.match(app.conteoDesdeCelularEn(d, { conteoId: 'e4', equipo: 'C1', productoId: p.id, contado: null, proveedor: 'Otro', editados: ['proveedor'] }).error, /no está en el programa/);
+  // Sin proveedor
+  app.conteoDesdeCelularEn(d, { conteoId: 'e5', equipo: 'C1', productoId: p.id, contado: null, proveedor: '', editados: ['proveedor'] });
+  assert.equal(p.proveedorId, '');
+});
+
+test('celular: corregir un producto propio ya revisado en la PC cambia solo lo editado', () => {
+  const d = base();
+  const r = app.altaDesdeCelularEn(d, { idCelular: 'cel-rv', equipo: 'C1', codigo: 'C1-0950', nombre: 'Clavo', precio: 10 });
+  const p = d.productos.find((x) => x.id === r.productoId);
+  delete p.revisar; p.nombre = 'Clavo 2"'; // lo revisó el administrador
+  app.altaDesdeCelularEn(d, { idCelular: 'cel-rv', equipo: 'C1', codigo: 'C1-0950', nombre: 'Clavo', precio: 15, editados: ['precio'] });
+  assert.deepEqual([p.nombre, p.precio], ['Clavo 2"', 15]);
+});
