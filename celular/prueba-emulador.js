@@ -120,7 +120,7 @@ const pcDePrueba = crearServidorCelular({ clave: () => ({ token: 'token-de-prueb
   await pcDePrueba.detener();
   const okPC = (r.http === 200 || r.http === 401) && r.bloqueadoSinPC && r.pc.estado === 'ok' && r.pc.url === 'http://10.0.2.2:8765' && r.pc.estantes.includes('B-9') && r.pc.habilitado
     && r.enLaPC && r.enLaPC.stock === 12 && r.enLaPC.revisar === true && r.enLaPC.creadoPor === 'Celular C1'
-    && /Producto del programa/.test(r.existente) && /solo lectura: true/.test(r.existente) && r.martilloEnLaPC === 3 && r.sinToken === 'token'
+    && /Producto del programa/.test(r.existente) && /solo lectura: false/.test(r.existente) && r.martilloEnLaPC === 3 && r.sinToken === 'token'
     && r.estantesFicha.length === 2 && r.estantesFicha.includes('B-9') && r.estantesFicha.includes('C-1')
     && r.mover.a && r.mover.b && /B-9 → C-1/.test(r.mover.msj) && r.martilloUbicacion === 'C-1'
     && r.foto.err === null && r.foto.chip && r.fotoEnLaPC > 1000 && r.fotoEnLaPC < 400000;
