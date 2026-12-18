@@ -107,7 +107,7 @@ function crearServidorCelular({ clave, preguntar, version = '', puerto = PUERTO,
     req.on('error', mal);
   });
   // Solo estos campos pasan a la pantalla, y como texto JSON (nunca se arma código con lo que manda el celular)
-  const CAMPOS = ['idCelular', 'conteoId', 'equipo', 'productoId', 'codigo', 'barras', 'barra', 'nombre', 'precio', 'moneda', 'unidad', 'proveedor', 'minimo', 'categoria', 'ubicacion', 'estante', 'cantidad', 'contado', 'hace'];
+  const CAMPOS = ['idCelular', 'conteoId', 'equipo', 'productoId', 'codigo', 'barras', 'barra', 'nombre', 'precio', 'moneda', 'unidad', 'proveedor', 'minimo', 'categoria', 'subcategoria', 'ubicacion', 'estante', 'cantidad', 'contado', 'hace'];
   const limpio = (x) => {
     const o = {};
     for (const k of CAMPOS) {

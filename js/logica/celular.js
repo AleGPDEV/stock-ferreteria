@@ -30,7 +30,26 @@ function productosCelular(d, texto, max = 20) {
     .sort((a, b) => (normal(b.p.nombre).startsWith(q) - normal(a.p.nombre).startsWith(q)) || ordenNatural(a.p.nombre, b.p.nombre));
   return { productos: lista.slice(0, max).map((x) => datosParaCelular(d, x.p)), mas: Math.max(0, lista.length - max) };
 }
-const estantesCelular = (d) => ({ estantes: ubicacionesDe(d).map((u) => ({ codigo: u.ubicacion, categoria: u.categoria || '', corto: u.corto || '' })) });
+const estantesCelular = (d) => ({ estantes: ubicacionesDe(d).map((u) => ({ codigo: u.ubicacion, categoria: u.categoria || '', corto: u.corto || '' })), categorias: categoriasCelular(d) });
+/** Las categorías del programa con sus subcategorías, para elegirlas en el celular. */
+const categoriasCelular = (d) => nombresCategorias(d).map((nombre) => ({ nombre, subcategorias: nombresSubcategorias(d, nombre) }));
+/**
+ * La categoría y subcategoría que eligió el celular, tal como están en la lista del programa. undefined si no mandó
+ * categoría. Un celular viejo (sin el campo subcategoria) podía escribir una categoría nueva: se sigue aceptando.
+ */
+function categoriaDeCelular(d, x) {
+  if (x.categoria === undefined) return undefined;
+  const pedida = String(x.categoria || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!pedida) return { categoria: '', subcategoria: '' };
+  const cat = categoriasDe(d).find((c) => claveCategoria(c.nombre) === claveCategoria(pedida));
+  if (!cat) return x.subcategoria === undefined ? { categoria: pedida, subcategoria: '' } : { error: `La categoría ${pedida} no está en el programa: elegila de la lista.` };
+  const sp = String(x.subcategoria || '').trim();
+  if (!sp) return { categoria: cat.nombre, subcategoria: '' };
+  const sub = subcategoriasDe(d, cat.nombre).find((s) => claveCategoria(s.nombre) === claveCategoria(sp));
+  if (!sub) return { error: `${cat.nombre} no tiene la subcategoría ${sp}: elegila de la lista.` };
+  return { categoria: cat.nombre, subcategoria: sub.nombre };
+}
+const ponerSubcategoria = (p, sub) => { if (sub) p.subcategoria = sub; else delete p.subcategoria; };
 /** Todo el inventario para la pantalla «Productos» del celular: cada producto (sin la foto, solo si tiene) con su marca
  *  «para revisar», más los estantes y las categorías para agrupar y filtrar. */
 function inventarioCelular(d) {
@@ -96,7 +115,11 @@ function altaDesdeCelularEn(d, x) {
   const moneda = x.moneda === 'USD' ? 'USD' : 'UYU';
   const unidad = String(x.unidad || 'unidad').slice(0, 20) || 'unidad';
   const minimo = Math.max(0, Number(x.minimo) || 0);
-  const categoria = (est && est.categoria) || String(x.categoria || '').trim().slice(0, 60);
+  // La categoría elegida en el celular; si no eligió, la del estante
+  const cs = categoriaDeCelular(d, x);
+  if (cs && cs.error) return cs;
+  const categoria = (cs && cs.categoria) || (est && est.categoria) || '';
+  const subcategoria = cs && cs.categoria ? cs.subcategoria : '';
   const prov = d.proveedores.find((v) => normal(v.nombre) === normal(String(x.proveedor || '').trim()));
   const barrasPedidas = [...new Set((Array.isArray(x.barras) ? x.barras : []).map(normCodigo).filter(Boolean))];
 
@@ -107,6 +130,7 @@ function altaDesdeCelularEn(d, x) {
       if (precio !== ya.precio || moneda !== (esUSD(ya) ? 'USD' : 'UYU')) { anotarPrecio(d, ya, precio, 'Corregido desde el celular', moneda); ya.precio = precio; }
       if (moneda === 'USD') ya.moneda = 'USD'; else delete ya.moneda;
       Object.assign(ya, { nombre, unidad, minimo, categoria, ubicacion: est ? est.ubicacion : '' });
+      ponerSubcategoria(ya, subcategoria);
       if (prov) ya.proveedorId = prov.id;
       for (const b of barrasPedidas) { const e = asignarBarras(d, ya, b); if (e) return { error: e }; }
     }
@@ -121,6 +145,7 @@ function altaDesdeCelularEn(d, x) {
   for (const b of barras) { const o = codigoUsado(d, b); if (o) return { error: `El código de barras ${b} ya es de «${o.nombre}».`, codigoUsado: true, producto: datosParaCelular(d, o) }; }
   const p = { id: uid(), codigo, barras, nombre, categoria, unidad, proveedorId: prov ? prov.id : '', ubicacion: est ? est.ubicacion : '', costo: 0, precio, minimo, stock: 0, idCelular: idCel };
   if (moneda === 'USD') p.moneda = 'USD';
+  ponerSubcategoria(p, subcategoria);
   d.productos.push(p);
   marcarProductoNuevo(d, p, usuario, 'empleado', `cargado desde el celular ${equipo}`);
   p.revisar = true;
@@ -143,6 +168,14 @@ function conteoDesdeCelularEn(d, x) {
     if (!estanteExistente(d, ubic)) return { error: `El estante ${ubic} no está en el programa.` };
     const e = ubicarProducto(d, p.id, ubic);
     if (e) return { error: e };
+  }
+  // Categoría y subcategoría: solo si el celular las cambió (si no, no manda el campo)
+  const cs = categoriaDeCelular(d, x);
+  if (cs && cs.error) return cs;
+  if (cs) {
+    if (claveCategoria(cs.categoria) !== claveCategoria(p.categoria)) delete p.subcategoria;
+    p.categoria = cs.categoria;
+    ponerSubcategoria(p, cs.subcategoria);
   }
   if (x.barra) { const e = asignarBarras(d, p, x.barra); if (e) return { error: e }; }
   if (cant != null) { const e = aplicarConteoCelular(d, p, cant, x.hace, id, usuario); if (e) return { error: e }; }
