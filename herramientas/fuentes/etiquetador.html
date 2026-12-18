@@ -377,7 +377,8 @@ html.escaneando body > :not(#visor) { visibility: hidden !important; }
           <label class="f" for="c-precio"><span id="c-precio-lbl">Precio ($)</span><input id="c-precio" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej.: 290"></label>
           <label class="f" for="c-cantidad"><span id="c-cant-lbl">Cantidad</span><input id="c-cantidad" type="text" inputmode="decimal" autocomplete="off" placeholder="1"></label>
           <label class="f" for="c-estante">Estante<select id="c-estante"></select><small>Los estantes se crean en la PC.</small></label>
-          <label class="f" for="c-categoria">Categoría<input id="c-categoria" type="text" list="lista-cat" autocomplete="off" placeholder="Ej.: Bulonería"><small id="c-cat-ayuda"></small></label>
+          <label class="f" for="c-categoria">Categoría<select id="c-categoria"></select><small id="c-cat-ayuda"></small></label>
+          <label class="f" for="c-subcategoria">Subcategoría<select id="c-subcategoria"></select></label>
         </div>
         <details class="mas" id="mas">
           <summary>Moneda, unidad, proveedor y mínimo</summary>
@@ -608,12 +609,38 @@ function opcionesEstante(sel, extra = '') {
     + (otro ? `<option value="${esc(otro)}" ${otro === elegido ? 'selected' : ''}>${esc(otro)}</option>` : '')
     + orden.map((c) => `<optgroup label="${esc(c)}">${grupos.get(c).map((e) => `<option value="${esc(e.codigo)}" ${e.codigo === elegido ? 'selected' : ''}>${esc(e.codigo)}${e.categoria ? ' · ' + esc(e.categoria) : ''}</option>`).join('')}</optgroup>`).join('');
 }
-function alElegirEstante(categoriaProducto = null) {
+/* Categoría y subcategoría: se eligen de la lista del programa (las crea el administrador en la PC, en «Categorías»).
+ * Si la PC todavía no la mandó (versión vieja), se arma con las categorías de los estantes y lo ya cargado. */
+const claveCat = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+function categoriasLista() {
+  if (Array.isArray(datos.categoriasPC) && datos.categoriasPC.length) return datos.categoriasPC;
+  const n = [...new Set(estantes().map((e) => e.categoria).concat(datos.items.map((x) => x.categoria)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  return n.map((nombre) => ({ nombre, subcategorias: [] }));
+}
+function opcionesCategoria(cat, sub) {
+  const lista = categoriasLista();
+  const esta = lista.find((c) => claveCat(c.nombre) === claveCat(cat));
+  $('#c-categoria').innerHTML = '<option value="">Sin categoría</option>'
+    + (cat && !esta ? `<option value="${esc(cat)}" selected>${esc(cat)}</option>` : '')
+    + lista.map((c) => `<option value="${esc(c.nombre)}"${esta === c ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('');
+  opcionesSubcategoria(sub);
+}
+function opcionesSubcategoria(sub) {
+  const cat = $('#c-categoria').value;
+  const c = categoriasLista().find((x) => claveCat(x.nombre) === claveCat(cat));
+  const subs = c ? c.subcategorias : [];
+  const esta = subs.find((x) => claveCat(x) === claveCat(sub));
+  $('#c-subcategoria').innerHTML = `<option value="">${!cat ? 'Elegí primero la categoría' : subs.length ? 'Sin subcategoría' : 'Esta categoría no tiene'}</option>`
+    + (sub && !esta ? `<option value="${esc(sub)}" selected>${esc(sub)}</option>` : '')
+    + subs.map((x) => `<option value="${esc(x)}"${x === esta ? ' selected' : ''}>${esc(x)}</option>`).join('');
+  $('#c-subcategoria').disabled = !cat || (!subs.length && !sub);
+}
+/** Al elegir estante: si el producto no tiene categoría, se propone la del estante (se puede cambiar). */
+function alElegirEstante() {
   const v = $('#c-estante').value;
-  const cat = $('#c-categoria');
   const e = v ? estanteDe(v) : null;
-  if (e && e.categoria) { cat.value = e.categoria; cat.readOnly = true; $('#c-cat-ayuda').textContent = `La del estante ${e.codigo}.`; }
-  else { cat.readOnly = false; if (categoriaProducto != null) cat.value = categoriaProducto; $('#c-cat-ayuda').textContent = ''; }
+  if (e && e.categoria && !$('#c-categoria').value) opcionesCategoria(e.categoria, '');
+  $('#c-cat-ayuda').textContent = e && e.categoria && claveCat(e.categoria) === claveCat($('#c-categoria').value) ? `La del estante ${e.codigo}.` : '';
 }
 // ---------- Ayuda «?» ----------
 /* <button type="button" class="ayuda-ico" data-ayuda="…">?</button>: al tocarlo se abre la explicación al lado;
@@ -842,9 +869,10 @@ async function traerEstantesPC() {
     const r = await pedirPC('/api/estantes');
     if (r.status === 200 && r.data && Array.isArray(r.data.estantes)) {
       reemplazarEstantes(r.data.estantes);
+      if (Array.isArray(r.data.categorias)) datos.categoriasPC = r.data.categorias.filter((c) => c && c.nombre).map((c) => ({ nombre: String(c.nombre), subcategorias: (Array.isArray(c.subcategorias) ? c.subcategorias : []).map(String) }));
       guardar();
       // Si la ficha está abierta, se actualiza la lista sin perder lo elegido
-      if (!$('#form').hidden) { const v = $('#c-estante').value; opcionesEstante(v, $('#form').dataset.ubicPC || ''); alElegirEstante(); }
+      if (!$('#form').hidden) { const v = $('#c-estante').value; opcionesEstante(v, $('#form').dataset.ubicPC || ''); opcionesCategoria($('#c-categoria').value, $('#c-subcategoria').value); alElegirEstante(); }
     }
   } catch (e) { /* se reintenta al reconectar */ }
 }
@@ -1210,8 +1238,11 @@ function abrirForm(x, id = null) {
   $('#form').dataset.ubicPC = ubicPC;
   opcionesEstante(ubic, ubicPC);
   if (pcOk()) traerEstantesPC(); // la lista de la PC, al día
-  $('#c-categoria').value = '';
-  alElegirEstante(x.categoria || (id || x.existente ? '' : r.categoria || ''));
+  const catIni = x.categoria || (id || x.existente ? '' : r.categoria || '');
+  const subIni = x.subcategoria || (id || x.existente || x.categoria ? '' : r.subcategoria || '');
+  opcionesCategoria(catIni, subIni);
+  $('#form').dataset.catOrig = `${$('#c-categoria').value}\u001f${$('#c-subcategoria').value}`;
+  alElegirEstante();
   $('#c-unidad').value = x.unidad || (id ? 'unidad' : r.unidad || 'unidad');
   $('#c-proveedor').value = x.proveedor || (id || x.existente ? '' : r.proveedor || '');
   // Un producto que ya estaba en el programa: desde el celular solo se cuenta y se cambia de estante
@@ -1220,7 +1251,7 @@ function abrirForm(x, id = null) {
   ['#c-nombre', '#c-precio'].forEach((s) => { $(s).readOnly = fijo; });
   ['#c-moneda', '#c-unidad'].forEach((s) => { $(s).disabled = fijo; });
   ['#c-minimo', '#c-proveedor'].forEach((s) => { $(s).readOnly = fijo; });
-  if (fijo) { $('#c-categoria').readOnly = true; $('#mas').open = false; }
+  if (fijo) $('#mas').open = false;
   $('#mas').hidden = fijo;
   $('#c-cant-lbl').textContent = fijo ? '¿Cuántos hay?' : 'Cantidad';
   $('#c-cantidad').placeholder = fijo ? 'Vacío: no cambia' : '1';
@@ -1264,8 +1295,9 @@ async function enviarAhora(x) {
   const hace = Math.max(0, Date.now() - (x.contadoEl || Date.now()));
   const base = { equipo: aj().equipo, codigo: x.codigo, hace };
   const cuerpo = x.existente
-    ? { ...base, conteoId: x.id, productoId: x.productoId, contado: x.cantidad === '' ? null : x.cantidad, ubicacion: x.ubicacion, barra: x.barraNueva || undefined }
-    : { ...base, idCelular: x.id, barras: x.barras || [], nombre: x.nombre, precio: x.precio, moneda: x.moneda, unidad: x.unidad, proveedor: x.proveedor, minimo: x.minimo, categoria: x.categoria, ubicacion: x.ubicacion, cantidad: x.cantidad };
+    ? { ...base, conteoId: x.id, productoId: x.productoId, contado: x.cantidad === '' ? null : x.cantidad, ubicacion: x.ubicacion, barra: x.barraNueva || undefined,
+      ...(x.catCambiada ? { categoria: x.categoria || '', subcategoria: x.subcategoria || '' } : {}) }
+    : { ...base, idCelular: x.id, barras: x.barras || [], nombre: x.nombre, precio: x.precio, moneda: x.moneda, unidad: x.unidad, proveedor: x.proveedor, minimo: x.minimo, categoria: x.categoria, subcategoria: x.subcategoria || '', ubicacion: x.ubicacion, cantidad: x.cantidad };
   let r;
   try { r = await pedirPC(x.existente ? '/api/conteos' : '/api/productos', undefined, 8000, cuerpo); }
   catch (e) { sinPC(); return { error: 'No se pudo llegar a la PC. Probá de nuevo: si ya había llegado, no se duplica.' }; }
@@ -1461,7 +1493,10 @@ async function guardarForm() {
   const cambioCantidad = !anterior || String(anterior.cantidad) !== String(cantidad);
   const item = {
     id: anterior ? anterior.id : uid(), codigo, nombre, precio, cantidad, moneda: $('#c-moneda').value === 'USD' ? 'USD' : 'UYU', minimo: parseNum($('#c-minimo').value),
-    categoria: $('#c-categoria').value.trim(), ubicacion: $('#c-estante').value, unidad: $('#c-unidad').value, proveedor: $('#c-proveedor').value.trim(),
+    categoria: $('#c-categoria').value, subcategoria: $('#c-categoria').value ? $('#c-subcategoria').value : '',
+    // De un producto del programa, la categoría se manda solo si se cambió acá
+    catCambiada: (anterior && anterior.catCambiada) || `${$('#c-categoria').value}\u001f${$('#c-subcategoria').value}` !== $('#form').dataset.catOrig,
+    ubicacion: $('#c-estante').value, unidad: $('#c-unidad').value, proveedor: $('#c-proveedor').value.trim(),
     existente, propio: $('#form').dataset.propio === '1', barras: formBarras.filter((b) => b && b !== codigo), barraNueva: formBarraNueva || (anterior && anterior.barraNueva) || '',
     productoId: anterior && anterior.productoId, etiquetas: anterior ? anterior.etiquetas || 0 : 0,
     // Cuándo se contó: si se corrige la cantidad es el mismo conteo; si se cuenta por primera vez, es ahora
@@ -1481,7 +1516,7 @@ async function guardarForm() {
   }
   // Lo que quedó en la PC
   const p = r.data.producto || {};
-  Object.assign(item, { codigo: p.codigo || item.codigo, barras: Array.isArray(p.barras) ? p.barras : item.barras, barraNueva: '', nombre: p.nombre || item.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion, categoria: p.categoria, stock: p.stock, productoId: r.data.productoId, cambio: Date.now(), revisado: !!r.data.revisado });
+  Object.assign(item, { codigo: p.codigo || item.codigo, barras: Array.isArray(p.barras) ? p.barras : item.barras, barraNueva: '', nombre: p.nombre || item.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion, categoria: p.categoria, subcategoria: p.subcategoria || '', stock: p.stock, productoId: r.data.productoId, cambio: Date.now(), revisado: !!r.data.revisado });
   let x;
   if (anterior) { x = Object.assign(anterior, item); } else { x = item; datos.items.push(x); }
   x.foto = !!p.foto || !!(anterior && anterior.foto);
@@ -1489,7 +1524,7 @@ async function guardarForm() {
   const mm = /-(\d+)$/.exec(codigo);
   if (item.propio && mm) datos.ultimoNum = Math.max(datos.ultimoNum || 0, Number(mm[1]));
   ultimoId = x.id;
-  if (!existente) datos.recordar = { categoria: item.categoria, ubicacion: item.ubicacion, unidad: item.unidad, proveedor: item.proveedor };
+  if (!existente) datos.recordar = { categoria: item.categoria, subcategoria: item.subcategoria, ubicacion: item.ubicacion, unidad: item.unidad, proveedor: item.proveedor };
   guardar();
   pintar();
   cerrarForm();
@@ -1710,7 +1745,7 @@ function abrirDesdeInv(p) {
   cerrarInv();
   const x = datos.items.find((i) => i.codigo && i.codigo.toUpperCase() === String(p.codigo).toUpperCase());
   // Si ya está en «Lo que cargaste» se corrige ese (con lo que hay ahora en la PC)
-  if (x) abrirForm({ ...x, nombre: p.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion, categoria: p.categoria, barras: p.barras || x.barras, foto: p.foto || x.foto }, x.id);
+  if (x) abrirForm({ ...x, nombre: p.nombre, precio: p.precio, moneda: p.moneda, ubicacion: p.ubicacion, categoria: p.categoria, subcategoria: p.subcategoria || '', barras: p.barras || x.barras, foto: p.foto || x.foto }, x.id);
   else abrirForm({ ...p, cantidad: '', existente: true });
   volverAInv = true;
   estado(`<strong>${esc(p.nombre)}</strong>: sacale la foto, cambiale el estante o contalo. Al guardar volvés a «Productos».`, 'info');
@@ -1722,7 +1757,7 @@ function volverAlInventario(x) {
   const p = x && inv.datos && inv.datos.productos.find((q) => q.codigo === x.codigo);
   if (p) {
     if (x.foto && !p.foto) inv.fotoNueva.add(p.codigo);
-    Object.assign(p, { foto: !!(x.foto || p.foto), ubicacion: x.ubicacion != null ? x.ubicacion : p.ubicacion, categoria: x.categoria != null ? x.categoria : p.categoria, stock: x.stock != null ? x.stock : p.stock });
+    Object.assign(p, { foto: !!(x.foto || p.foto), ubicacion: x.ubicacion != null ? x.ubicacion : p.ubicacion, categoria: x.categoria != null ? x.categoria : p.categoria, subcategoria: x.subcategoria != null ? x.subcategoria : p.subcategoria, stock: x.stock != null ? x.stock : p.stock });
   }
   const aviso = $('#estado').classList.contains('warn') ? $('#estado').innerHTML : '';
   abrirInv();
@@ -1928,7 +1963,8 @@ $('#c-foto-btn').addEventListener('click', async () => {
 $('#c-foto').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) alSacarFotoForm(f); });
 $('#c-foto-quitar').addEventListener('click', () => { limpiarFotoForm(); pintarFotoForm($('#form').dataset.foto === '1'); });
 $('#foto-lista').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; alSacarFotoLista(f); });
-$('#c-estante').addEventListener('change', () => alElegirEstante(''));
+$('#c-estante').addEventListener('change', () => alElegirEstante());
+$('#c-categoria').addEventListener('change', () => { opcionesSubcategoria(''); alElegirEstante(); });
 $('#c-moneda').addEventListener('change', rotulosMoneda);
 $('#c-nombre').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#c-precio').focus(); } });
 $('#lista').addEventListener('click', async (e) => {

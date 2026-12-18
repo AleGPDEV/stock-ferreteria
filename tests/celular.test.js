@@ -404,3 +404,30 @@ test('inventario del celular: todos los productos, sin la foto, con «revisar»,
   const nombres = r.productos.map((x) => x.nombre);
   assert.deepEqual(nombres, nombres.slice().sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' })));
 });
+
+test('celular: categorías y subcategorías del programa, al cargar y al corregir un producto', () => {
+  const d = base();
+  app.crearCategoria(d, 'Herramientas manuales');
+  app.crearSubcategoria(d, 'Herramientas manuales', 'Pinzas y alicates');
+  const lista = app.estantesCelular(d).categorias;
+  assert.deepEqual(lista.find((c) => c.nombre === 'Herramientas manuales').subcategorias, ['Pinzas y alicates']);
+  // Producto nuevo con categoría y subcategoría (escritas distinto: quedan como en la lista)
+  const r = app.altaDesdeCelularEn(d, { idCelular: 'cel-sub-1', equipo: 'C1', codigo: 'C1-0900', nombre: 'Pinza', precio: 300, categoria: 'herramientas MANUALES', subcategoria: 'pinzas y alicates' });
+  assert.ok(r.producto, r.error);
+  assert.deepEqual([r.producto.categoria, r.producto.subcategoria], ['Herramientas manuales', 'Pinzas y alicates']);
+  // Una que no existe: error (celular nuevo); un celular viejo (sin subcategoría) puede escribir una nueva
+  assert.match(app.altaDesdeCelularEn(d, { idCelular: 'cel-sub-2', equipo: 'C1', codigo: 'C1-0901', nombre: 'X', precio: 1, categoria: 'Inventada', subcategoria: '' }).error, /no está en el programa/);
+  assert.match(app.altaDesdeCelularEn(d, { idCelular: 'cel-sub-3', equipo: 'C1', codigo: 'C1-0902', nombre: 'X', precio: 1, categoria: 'Herramientas manuales', subcategoria: 'No existe' }).error, /no tiene la subcategoría/);
+  assert.equal(app.altaDesdeCelularEn(d, { idCelular: 'cel-sub-4', equipo: 'C1', codigo: 'C1-0903', nombre: 'Y', precio: 1, categoria: 'Inventada' }).producto.categoria, 'Inventada');
+  // Producto que ya estaba: sin el campo no se toca; con el campo se cambia; vacío la saca
+  const p = d.productos[0];
+  p.categoria = 'Vieja'; p.subcategoria = 'Algo';
+  app.conteoDesdeCelularEn(d, { conteoId: 'k1', equipo: 'C1', productoId: p.id, contado: null });
+  assert.deepEqual([p.categoria, p.subcategoria], ['Vieja', 'Algo']);
+  app.conteoDesdeCelularEn(d, { conteoId: 'k2', equipo: 'C1', productoId: p.id, contado: null, categoria: 'Herramientas manuales', subcategoria: 'Pinzas y alicates' });
+  assert.deepEqual([p.categoria, p.subcategoria], ['Herramientas manuales', 'Pinzas y alicates']);
+  app.conteoDesdeCelularEn(d, { conteoId: 'k3', equipo: 'C1', productoId: p.id, contado: null, categoria: 'Herramientas manuales', subcategoria: '' });
+  assert.deepEqual([p.categoria, p.subcategoria], ['Herramientas manuales', undefined]);
+  app.conteoDesdeCelularEn(d, { conteoId: 'k4', equipo: 'C1', productoId: p.id, contado: null, categoria: '', subcategoria: '' });
+  assert.deepEqual([p.categoria, p.subcategoria], ['', undefined]);
+});
